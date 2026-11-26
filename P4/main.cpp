@@ -1,4 +1,4 @@
-// En P4  "cmake -S . -B build", "cmake --build ./build/" y "./build/main3 <archivo.json>"
+// En P4  "cmake -S . -B build", "cmake --build ./build/" y "./build/main <archivo.json>"
 
 #include <vector>
 #include <iostream>
