@@ -54,6 +54,11 @@ struct Reflectancia {
     }
 };
 
+struct CoeficientesMedio {
+    Emision coeficienteAbsorcion;
+    Emision coeficienteScattering;
+}
+
 //Clase Abstracta
 class Primitiva {
     public:

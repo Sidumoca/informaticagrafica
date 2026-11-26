@@ -39,7 +39,7 @@ Emision Camara::generateRay(int i, int j, float multiplierX, float multiplierY){
 
 	PD puntoInterseccion;
 	Emision emision;
-	ray.intersecta(escena, puntoInterseccion, emision);
+	ray.intersecta(escena, puntoInterseccion, emision, {0,0,0});
 	
 	return emision;
 }
