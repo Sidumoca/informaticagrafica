@@ -99,6 +99,37 @@ Ray calcularRayoAleatorioEsfera(const PD& puntoInterseccion){
     return Ray(puntoInterseccion + direccion * 0.001f, direccion);
 }
 
+Emision calcularLuzPuntual(std::unique_ptr<LuzPuntual> luzPuntual, const PD& puntoInterseccionOut, const PD& normal, const Primitiva* primitivaCercana, const Escena& escena) {
+	Emision emLuz = {0,0,0};
+	PD direccionLuz = luzPuntual->posicion - puntoInterseccionOut;
+	float dist = direccionLuz.module();
+	PD wi= direccionLuz / dist; //normalizo
+
+	Ray rayoSombra(puntoInterseccionOut + normal * 0.001f, wi);
+	bool enSombra = false;
+	PD puntoInterseccionRayoSombra;
+	PD auxNormal;
+
+	for(const auto& primitiva : escena.primitivas) {
+		if(primitiva->intersecta(rayoSombra, puntoInterseccionRayoSombra, auxNormal)) {
+			float distObstaculo = (puntoInterseccionRayoSombra - rayoSombra.origen).module();
+			if(distObstaculo < dist) {
+				enSombra = true;
+				break; //si hay algo antes de la luz
+			}
+		}
+	}
+
+	if(!enSombra){
+		float coseno = max(0.0f, normal.dot(wi)); //el coseno (tercera parte)
+		float reduccionDistancia = 1.0 / (dist* dist); //1/dist^2
+
+		//TODO: revisar si aqui hay que dividir entre probabilidad...
+		emLuz = emLuz + ((luzPuntual->emision * reduccionDistancia) * (primitivaCercana->reflectancia.kd / M_PI) * coseno); 
+	}
+	return emLuz;
+}
+
 bool Ray::intersecta(const Escena& escena, PD& puntoInterseccionOut, Emision& emisionOut, CoeficientesMedio coeficientesMedio) const{
 	bool interseccionEncontrada = false;
 	float distanciaMinima = numeric_limits<float>::max(); //maximo posible valor en floats
@@ -234,32 +265,8 @@ bool Ray::intersecta(const Escena& escena, PD& puntoInterseccionOut, Emision& em
 		Emision emLuz = {0,0,0};
 
 		if(suceso==DIFUSO){
-			for(const auto& luzPuntual : escena.lucesPuntuales) {
-				PD direccionLuz = luzPuntual->posicion - puntoInterseccionOut;
-				float dist = direccionLuz.module();
-				PD wi= direccionLuz / dist; //normalizo
-
-				Ray rayoSombra(puntoInterseccionOut + normal * 0.001f, wi);
-				bool enSombra = false;
-				PD puntoInterseccionRayoSombra;
-				PD auxNormal;
-
-				for(const auto& primitiva : escena.primitivas) {
-					if(primitiva->intersecta(rayoSombra, puntoInterseccionRayoSombra, auxNormal)) {
-						float distObstaculo = (puntoInterseccionRayoSombra - rayoSombra.origen).module();
-						if(distObstaculo < dist) {
-							enSombra = true;
-							break; //si hay algo antes de la luz
-						}
-					}
-				}
-
-				if(!enSombra){
-					float coseno = max(0.0f, normal.dot(wi)); //el coseno (tercera parte)
-					float reduccionDistancia = 1.0 / (dist* dist); //1/dist^2
-
-					emLuz = emLuz + ((luzPuntual->emision * reduccionDistancia) * (primitivaCercana->reflectancia.kd / M_PI) * coseno);
-				}
+			for(auto& luzPuntual : escena.lucesPuntuales){
+				emLuz = emLuz + calcularLuzPuntual(luzPuntual, puntoInterseccionOut, normal, primitivaCercana, escena);
 			}
 		}
 
