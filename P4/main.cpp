@@ -47,6 +47,13 @@ Reflectancia leerReflectancia(const json& object) {
     };
 }
 
+CoeficientesMedio leerCoeficientesMedio(const json& object){
+	return CoeficientesMedio{
+		leerColor(object, "coeficienteAbsorcion"),
+		leerColor(object, "coeficienteScattering")
+	};
+}
+
 float leerIndiceRefraccion(const json& object) {
 	if(!object.contains("indiceRefraccion")) {
 		return 1.5f;
@@ -121,6 +128,7 @@ int main(int argc, char* argv[]) {
 					),
 					leerEmision(object),
 					leerReflectancia(object),
+					leerCoeficientesMedio(object),
 					leerIndiceRefraccion(object)
 				)
 			);
@@ -136,6 +144,7 @@ int main(int argc, char* argv[]) {
 					object["radio"].get<float>(),
 					leerEmision(object),
 					leerReflectancia(object),
+					leerCoeficientesMedio(object),
 					leerIndiceRefraccion(object)
 				)
 			);
@@ -168,6 +177,7 @@ int main(int argc, char* argv[]) {
 					),
 					leerEmision(object),
 					leerReflectancia(object),
+					leerCoeficientesMedio(object),
 					leerIndiceRefraccion(object)
 				)
 			);
@@ -183,6 +193,7 @@ int main(int argc, char* argv[]) {
 					),
 					leerEmision(object),
 					leerReflectancia(object),
+					leerCoeficientesMedio(object),
 					leerIndiceRefraccion(object)
 				)
 			);
