@@ -57,6 +57,7 @@ struct Reflectancia {
 struct CoeficientesMedio {
     Emision coeficienteAbsorcion;
     Emision coeficienteScattering;
+
 }
 
 //Clase Abstracta
@@ -64,17 +65,28 @@ class Primitiva {
     public:
         Emision emision;
         Reflectancia reflectancia;
+        CoeficientesMedio coeficientesMedio;
+        Emision sigmaT;
         
         bool esEmisiva;
+        bool esMedio;
 
         float indiceRefraccion;
 
-        explicit Primitiva(Emision emisionIn, Reflectancia reflectanciaIn, float indiceRefraccionIn):emision(emisionIn), reflectancia(reflectanciaIn), indiceRefraccion(indiceRefraccionIn)  {
+        explicit Primitiva(Emision emisionIn, Reflectancia reflectanciaIn, CoeficientesMedio coeficienteMedioIn, float indiceRefraccionIn):
+        emision(emisionIn), reflectancia(reflectanciaIn), coeficientesMedio(coeficienteMedioIn), indiceRefraccion(indiceRefraccionIn)  {
             if (emision.r > 0 || emision.g > 0 || emision.b > 0) {
                 esEmisiva = true;
             } else {
                 esEmisiva = false;
             }
+            if (coeficientesMedio.coeficienteAbsorcion.r > 0 || coeficientesMedio.coeficienteAbsorcion.g > 0 || coeficientesMedio.coeficienteAbsorcion.b > 0 ||
+                coeficientesMedio.coeficienteScattering.r > 0 || coeficientesMedio.coeficienteScattering.g > 0 || coeficientesMedio.coeficienteScattering.b > 0){
+                esMedio = true;
+            }else{
+                esMedio=false;
+            }
+            sigmaT=coeficientesMedio.coeficienteAbsorcion+coeficientesMedio.coeficienteScattering;
         }; 
         virtual bool intersecta(const Ray& ray, PD& puntoInterseccionOut, PD& normalOut) const = 0;
 
