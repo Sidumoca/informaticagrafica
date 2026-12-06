@@ -14,7 +14,7 @@ public:
 
     Ray(PD origenIn, PD direccionIn);
 
-    bool intersecta(const Escena& escena, PD& puntoInterseccionOut, Emision& emisionOut, Emision emisionMedio) const;
+    bool intersecta(const Escena& escena, PD& puntoInterseccionOut, Emision& emisionOut, CoeficientesMedio coeficientesMedio) const;
 };
 
 #endif // RAY_HPP

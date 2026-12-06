@@ -99,35 +99,68 @@ Ray calcularRayoAleatorioEsfera(const PD& puntoInterseccion){
     return Ray(puntoInterseccion + direccion * 0.001f, direccion);
 }
 
-Emision calcularLuzPuntual(std::unique_ptr<LuzPuntual> luzPuntual, const PD& puntoInterseccionOut, const PD& normal, const Primitiva* primitivaCercana, const Escena& escena) {
-	Emision emLuz = {0,0,0};
-	PD direccionLuz = luzPuntual->posicion - puntoInterseccionOut;
-	float dist = direccionLuz.module();
+Emision atenuacionLuzPuntualEnMedio(const Emision& st, float d) {
+    return { std::exp(-st.r * d), std::exp(-st.g * d), std::exp(-st.b * d) };
+}
+
+bool transmitanciaHastaLuz(const Escena& escena, PD origen, const PD& wi, float dist,
+                           CoeficientesMedio medioActual, Emision& T)
+{
+    T = {1.0f, 1.0f, 1.0f};
+    float restante = dist;
+ 
+    while (restante > 0.0f) {
+        Ray rayo(origen, wi);
+ 
+        // interseccion mas cercana de ESTE tramo, solo si esta antes de la luz
+        const Primitiva* golpeada = nullptr;
+        float dMin = restante;
+        PD pHit, nHit, pAux, nAux;
+ 
+        for (const auto& prim : escena.primitivas) {
+            if (prim->intersecta(rayo, pAux, nAux)) {
+                float d = (pAux - origen).module();
+                if (d < dMin) { dMin = d; golpeada = prim.get(); pHit = pAux; nHit = nAux; }
+            }
+        }
+ 
+        // atenuacion del tramo [origen, hit]  (o hasta la luz si no hay hit)
+        T = T * atenuacionLuzPuntualEnMedio(sigmaT(medioActual), dMin);
+ 
+        if (!golpeada)          return true;   // llegue a la luz
+        if (!golpeada->esMedio) return false;  // obstaculo opaco -> sombra
+ 
+        // cruzo la frontera de un medio: cambio en cual estoy.
+        // (normal saliente: n.wi < 0 => entro; n.wi > 0 => salgo al vacio)
+        bool entrando = nHit.dot(wi) < 0.0f;
+        medioActual = entrando ? golpeada->coeficientesMedio   // <- tu nombre real
+                               : CoeficientesMedio{};          // vacio (todo a 0)
+ 
+        origen    = pHit + wi * 0.001f;
+        restante -= dMin + 0.001f;
+    }
+    return true;
+}
+
+Emision calcularIntegralPonderacionLuzPuntual(PD direccionLuz, float dist, const PD& puntoInterseccionOut, const PD& normal, const Emision& factor, const Escena& escena, CoeficientesMedio coeficientesMedio, Emision emisionLuz){
 	PD wi= direccionLuz / dist; //normalizo
 
 	Ray rayoSombra(puntoInterseccionOut + normal * 0.001f, wi);
-	bool enSombra = false;
 	PD puntoInterseccionRayoSombra;
 	PD auxNormal;
 
-	for(const auto& primitiva : escena.primitivas) {
-		if(primitiva->intersecta(rayoSombra, puntoInterseccionRayoSombra, auxNormal)) {
-			float distObstaculo = (puntoInterseccionRayoSombra - rayoSombra.origen).module();
-			if(distObstaculo < dist) {
-				enSombra = true;
-				break; //si hay algo antes de la luz
-			}
-		}
-	}
+	PD origenSombra = puntoInterseccionOut + normal * 0.001f;
+    float coseno = 1.0f;
 
-	if(!enSombra){
-		float coseno = max(0.0f, normal.dot(wi)); //el coseno (tercera parte)
-		float reduccionDistancia = 1.0 / (dist* dist); //1/dist^2
+    coseno = max(0.0f, normal.dot(wi));
+    if(coseno == 0.0f) return {0, 0, 0}; //no hace falta lanzar
+    
 
-		//TODO: revisar si aqui hay que dividir entre probabilidad...
-		emLuz = emLuz + ((luzPuntual->emision * reduccionDistancia) * (primitivaCercana->reflectancia.kd / M_PI) * coseno); 
-	}
-	return emLuz;
+	Emision T;
+    if(!transmitanciaHastaLuz(escena, origenSombra, wi, dist, coeficientesMedio, T))
+        return {0, 0, 0};
+ 
+    return emisionLuz * T * factor * (coseno / (dist * dist));
 }
 
 bool Ray::intersecta(const Escena& escena, PD& puntoInterseccionOut, Emision& emisionOut, CoeficientesMedio coeficientesMedio) const{
@@ -184,11 +217,11 @@ bool Ray::intersecta(const Escena& escena, PD& puntoInterseccionOut, Emision& em
 				}
 			} else {
 				enMedio = false;
-				emisionMedio = {0,0,0};
+				coeficientesMedio = {{0,0,0},{0,0,0}};
 			}
 		} else {
-			enMedio = primitivaCercana.esMedio();
-			coeficientesMedio = primitivaCercana -> ;
+			enMedio = primitivaCercana->esMedio	;
+			coeficientesMedio = primitivaCercana -> coeficientesMedio;
 		}
 
 
@@ -266,7 +299,10 @@ bool Ray::intersecta(const Escena& escena, PD& puntoInterseccionOut, Emision& em
 
 		if(suceso==DIFUSO){
 			for(auto& luzPuntual : escena.lucesPuntuales){
-				emLuz = emLuz + calcularLuzPuntual(luzPuntual, puntoInterseccionOut, normal, primitivaCercana, escena);
+				PD direccionLuz = luzPuntual->posicion - puntoInterseccionOut;
+				float dist = direccionLuz.module();
+				//TODO: hacer que si es scattering el factor sea otro
+				emLuz = emLuz + calcularIntegralPonderacionLuzPuntual(direccionLuz, dist, puntoInterseccionOut, normal, primitivaCercana->reflectancia.kd / M_PI, escena, coeficientesMedio, emLuz);
 			}
 		}
 
