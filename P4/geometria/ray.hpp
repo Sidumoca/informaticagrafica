@@ -17,4 +17,6 @@ public:
     bool intersecta(const Escena& escena, PD& puntoInterseccionOut, Emision& emisionOut, CoeficientesMedio coeficientesMedio) const;
 };
 
+void preprocesarMedios(Escena& escena);
+
 #endif // RAY_HPP

@@ -20,8 +20,8 @@ bool Esfera::intersecta(const Ray& ray, PD& puntoInterseccionOut, PD& normalOut)
 	float raiz = std::sqrt(discriminante);
 	float t1 = (-b - raiz) / (2*a);
 	float t2 = (-b + raiz) / (2*a);
-	float t = (t1 >= 0) ? t1 : t2;
-	if (t < 0) return false; //para atras no los cuento
+	float t = (t1 >= 1e-6f) ? t1 : t2;
+	if (t < 1e-6f) return false; //para atras no los cuento
 
 	puntoInterseccionOut = ray.origen + ray.direccion * t;
 	
@@ -29,5 +29,30 @@ bool Esfera::intersecta(const Ray& ray, PD& puntoInterseccionOut, PD& normalOut)
 	normalOut = aux/aux.module();
 	return true;
 	
+}
+
+//TODO: aprender bien como van las formulas de este
+float Esfera::longitudInterior(const PD& o, const PD& w, float dMax) const{
+    const PD oc = o - centro;
+    const float b = oc.dot(w);
+    const PD q = oc - w * b;
+    const float disc = radio * radio - q.dot(q);
+    if (disc <= 0.0f) return 0.0f;
+
+    const float s  = std::sqrt(disc);
+    const float t0 = std::max(-b - s, 0.0f);
+    const float t1 = std::min(-b + s, dMax);
+    return t1 > t0 ? t1 - t0 : 0.0f;
+}
+
+bool Esfera::contiene(const Primitiva& otra) const{
+    const Esfera* e = dynamic_cast<const Esfera*>(&otra);
+    if (!(radio > e->radio)) return false;
+    return (e->centro - centro).module() + e->radio <= radio + 1e-4f;
+}
+
+bool Esfera::contienePunto(const PD& p) const{
+    const PD d = p - centro;
+    return d.dot(d) < radio * radio;
 }
 

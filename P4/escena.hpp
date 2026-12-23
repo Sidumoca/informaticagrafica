@@ -11,6 +11,9 @@ class Escena{
     public:
         std::vector<std::unique_ptr<Primitiva>> primitivas;
         std::vector<std::unique_ptr<LuzPuntual>> lucesPuntuales;
+        std::vector<const Primitiva*> oclusoresSombra;
+        std::vector<const Primitiva*> mediosSombra;
+        bool mediosSoloEsferas = true;
         Escena() = default;
         ~Escena() = default;
 };

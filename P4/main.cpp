@@ -49,8 +49,12 @@ Reflectancia leerReflectancia(const json& object) {
 
 CoeficientesMedio leerCoeficientesMedio(const json& object){
 	return CoeficientesMedio{
-		leerColor(object, "coeficienteAbsorcion"),
-		leerColor(object, "coeficienteScattering")
+		object.contains("coeficienteAbsorcion")
+			? leerColor(object, "coeficienteAbsorcion")
+			: (object.contains("sigma_a") ? leerColor(object, "sigma_a") : Emision{0.0f, 0.0f, 0.0f}),
+		object.contains("coeficienteScattering")
+			? leerColor(object, "coeficienteScattering")
+			: (object.contains("sigma_s") ? leerColor(object, "sigma_s") : Emision{0.0f, 0.0f, 0.0f})
 	};
 }
 
@@ -219,6 +223,8 @@ int main(int argc, char* argv[]) {
 			)
 		);
 	}
+
+	preprocesarMedios(escena);
 	
 	Camara camara(origenCamara, leftCamara, upCamara, forwardCamara, width, height, escena, raysPerPixel);
 	fs::create_directories("outputs");

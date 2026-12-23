@@ -10,7 +10,10 @@ public:
 	PD centro;
 	float radio;
 
-	Esfera(PD centroIn, float radioIn, Emision emisionIn, Reflectancia reflectanciaIn, CoeficientesMedio coeficientesMedioIn float indiceRefraccionIn);
+	Esfera(PD centroIn, float radioIn, Emision emisionIn, Reflectancia reflectanciaIn, CoeficientesMedio coeficientesMedioIn, float indiceRefraccionIn);
+	float longitudInterior(const PD& o, const PD& w, float dMax) const override;
+	bool contiene(const Primitiva& otra) const override;
+	bool contienePunto(const PD& p) const override;
 	bool intersecta(const Ray& ray, PD& puntoInterseccionOut, PD& normalOut) const override;
 }; 
 
