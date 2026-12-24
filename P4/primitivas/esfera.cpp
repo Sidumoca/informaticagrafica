@@ -47,7 +47,7 @@ float Esfera::longitudInterior(const PD& o, const PD& w, float dMax) const{
 
 bool Esfera::contiene(const Primitiva& otra) const{
     const Esfera* e = dynamic_cast<const Esfera*>(&otra);
-    if (!(radio > e->radio)) return false;
+    if (e == nullptr || !(radio > e->radio)) return false;
     return (e->centro - centro).module() + e->radio <= radio + 1e-4f;
 }
 

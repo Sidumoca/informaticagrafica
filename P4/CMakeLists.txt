@@ -21,6 +21,7 @@ image.cpp
 camara.cpp
 primitivas/monolito.cpp
 primitivas/triangulo.cpp
+primitivas/malla.cpp
 )
 
 target_link_libraries(main PRIVATE Eigen3::Eigen PNG::PNG OpenEXR::OpenEXR OpenMP::OpenMP_CXX)

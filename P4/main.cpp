@@ -10,6 +10,7 @@
 #include "primitivas/esfera.hpp"
 #include "primitivas/monolito.hpp"
 #include "primitivas/plano.hpp"
+#include "primitivas/malla.hpp"
 #include "primitivas/primitiva.hpp"
 #include "geometria/ray.hpp"
 #include "geometria/pd.hpp"
@@ -130,6 +131,24 @@ int main(int argc, char* argv[]) {
 						object["p3"]["z"].get<float>(),
 						1
 					),
+					leerEmision(object),
+					leerReflectancia(object),
+					leerCoeficientesMedio(object),
+					leerIndiceRefraccion(object)
+				)
+			);
+		} else if(type == "malla"){
+			escena.primitivas.push_back(
+				std::make_unique<Malla>(
+					object["rutaObj"].get<std::string>(),
+					object["escala"].get<float>(),
+					PD(
+						object["posicion"]["x"].get<float>(),
+						object["posicion"]["y"].get<float>(),
+						object["posicion"]["z"].get<float>(),
+						1
+					),
+					object["suavizadoTorF"].get<bool>(),
 					leerEmision(object),
 					leerReflectancia(object),
 					leerCoeficientesMedio(object),

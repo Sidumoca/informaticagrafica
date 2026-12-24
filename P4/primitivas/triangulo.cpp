@@ -10,7 +10,7 @@ Triangulo::Triangulo(PD p1, PD p2, PD p3, Emision emisionIn, Reflectancia reflec
 
 	normal = dir1.cross(dir2);
 	normal = normal/normal.module();
-	PD puntoADir(p1[0], p1[1], p2[2], 0); //TODO: pasar esto a funcion de PD
+	PD puntoADir(p1[0], p1[1], p1[2], 0); //TODO: pasar esto a funcion de PD
 	distancia = -(normal.dot(puntoADir)); //normal*punto + dist = 0 => despejo
 }
 

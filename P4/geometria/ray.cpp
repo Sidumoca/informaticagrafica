@@ -113,7 +113,6 @@ void preprocesarMedios(Escena& escena){
 		if(!p->esMedio) continue;
 		if(dynamic_cast<const Esfera*>(p.get()) == nullptr){
 			escena.mediosSoloEsferas = false;
-			cerr << "Aviso: un medio no tiene longitudInterior()/contiene()/contienePunto() implementados: no atenuara los rayos de sombra." << endl;
 		}
 		medios.push_back(p.get());
 	}
@@ -141,7 +140,7 @@ void preprocesarMedios(Escena& escena){
 	}
 }
 
-bool transmitanciaHastaLuz(const Escena& escena, const PD& origen, const PD& wi, float dist, Emision& T){
+bool transmitanciaHastaLuz(const Escena& escena, const PD& origen, const PD& wi, float dist, const Emision& sigmaT, Emision& T){
     //si hay algo opaco en el medio
     const Ray rayo(origen, wi);
     const float dist2 = dist * dist;
@@ -151,6 +150,16 @@ bool transmitanciaHastaLuz(const Escena& escena, const PD& origen, const PD& wi,
             const PD v = punto - origen;
             if(v.dot(v) < dist2) return false;
         }
+    }
+
+    if(!escena.mediosSoloEsferas){ //formula mas simple del enunciado
+        float d = dist; 
+		for(const auto& prim : escena.primitivas){
+			if(prim->fronteraInvisible() && prim->intersecta(rayo, punto, normal))
+				d = min(d, (punto - origen).module()); //cuento solo la distancia al primer choque
+		}
+		T = { exp(-sigmaT.r * d), exp(-sigmaT.g * d), exp(-sigmaT.b * d) };
+        return true;
     }
 
     //Cada medio calcula él solo su entrada y su salida, así que no hace falta buscar puntos de intersección ni ir tramo a tramo
@@ -166,16 +175,8 @@ bool transmitanciaHastaLuz(const Escena& escena, const PD& origen, const PD& wi,
     return true;
 }
 
-static Emision sigmaGeometrico(const Escena& escena, const PD& x){
-    float r = 0.0f, g = 0.0f, b = 0.0f;
-    for(const Primitiva* m : escena.mediosSombra){
-        if(m->contienePunto(x)){ r += m->deltaSigmaT.r; g += m->deltaSigmaT.g; b += m->deltaSigmaT.b; }
-    }
-    return {r, g, b};
-}
-
 Emision luzDirectaPuntual(const PD& posLuz, const Emision& emisionLuz, const PD& punto,
-                          const Escena& escena, const Emision& factor, const PD* normal = nullptr){
+                          const Escena& escena, const Emision& factor, const Emision& sigmaT, const PD* normal = nullptr){
     const PD dirLuz = posLuz - punto;
     const float dist = dirLuz.module();
     if(dist < 1e-6f) return {0.0f, 0.0f, 0.0f};
@@ -189,16 +190,11 @@ Emision luzDirectaPuntual(const PD& posLuz, const Emision& emisionLuz, const PD&
         origenSombra = punto + (*normal) * 0.001f;
     }
 
-    if(!escena.mediosSoloEsferas){ //metodo sencillo del enunciado
-
-    }else{ //metodo complejo
-        Emision T;
-        if(!transmitanciaHastaLuz(escena, origenSombra, wi, dist, T)) return {0.0f, 0.0f, 0.0f};
-
-        return emisionLuz * T * factor * (coseno / (dist * dist));
+	Emision T;
+    if(!transmitanciaHastaLuz(escena, origenSombra, wi, dist, sigmaT, T)){
+        return {0.0f, 0.0f, 0.0f};
     }
-
-    return {0.0f, 0.0f, 0.0f};
+	return emisionLuz * T * factor * (coseno / (dist * dist));
 }
 
 bool Ray::intersecta(const Escena& escena, PD& puntoInterseccionOut, Emision& emisionOut, CoeficientesMedio coeficientesMedio) const{
@@ -258,7 +254,7 @@ bool Ray::intersecta(const Escena& escena, PD& puntoInterseccionOut, Emision& em
 			Emision emLuz = {0.0f, 0.0f, 0.0f};
 			for(const auto& luzPuntual : escena.lucesPuntuales){
 				emLuz = emLuz + luzDirectaPuntual(luzPuntual->posicion, luzPuntual->emision,
-				                                  puntoMedio, escena, fase);
+				                                  puntoMedio, escena, fase, sigmaT);
 			}
 
 			Emision luzIndirecta = {0.0f, 0.0f, 0.0f};
@@ -356,7 +352,7 @@ bool Ray::intersecta(const Escena& escena, PD& puntoInterseccionOut, Emision& em
 		const Emision factor = kd / static_cast<float>(M_PI);
 		for(const auto& luzPuntual : escena.lucesPuntuales){
 			emLuz = emLuz + luzDirectaPuntual(luzPuntual->posicion, luzPuntual->emision,
-			                                  puntoInterseccionOut, escena, factor, &normal);
+			                                  puntoInterseccionOut, escena, factor, sigmaT, &normal);
 		}
 	}
 
