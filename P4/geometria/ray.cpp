@@ -243,6 +243,7 @@ bool Ray::intersecta(const Escena& escena, PD& puntoInterseccionOut, Emision& em
 			if(!(uniforme01() < albedo)) return true; //si es absorcion
 
 			const float inv = 1.0f / (sigmaMax * albedo);
+			//σs e^(−σt·d) / (p(d) α) desarollado, sustituyendo p(d)
 			const Emision pesoEvento = {
 				sigmaS.r * exp((sigmaMax - sigmaT.r) * d) * inv,
 				sigmaS.g * exp((sigmaMax - sigmaT.g) * d) * inv,
@@ -266,6 +267,7 @@ bool Ray::intersecta(const Escena& escena, PD& puntoInterseccionOut, Emision& em
 			return true;
 		}
 
+		//e^(−σt·z) / e^(−σm·z) un poquillo desarollado
 		pesoSuperficie = {
 			exp((sigmaMax - sigmaT.r) * distanciaMinima),
 			exp((sigmaMax - sigmaT.g) * distanciaMinima),
