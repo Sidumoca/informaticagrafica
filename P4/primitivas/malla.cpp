@@ -1,23 +1,34 @@
 #include "malla.hpp"
+#include "../geometria/ray.hpp"
 
 #include <assimp/Importer.hpp>
 #include <assimp/postprocess.h>
 #include <assimp/scene.h>
 
-#include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstdint>
 #include <iostream>
 #include <limits>
-#include <numeric>
+#include <stdexcept>
 #include <string>
-#include <utility>
 #include <vector>
 
 using namespace std;
 
-bool Malla::usarBVH = true;
-
 namespace {
+PD comoPunto(const array<float, 3>& p) {
+    return PD(p[0], p[1], p[2], 1.0f);
+}
+
+PD comoVector(const array<float, 3>& v) {
+    return PD(v[0], v[1], v[2], 0.0f);
+}
+
+array<float, 3> componentes(const PD& v) {
+    return {v[0], v[1], v[2]};
+}
+
 PD normalizada(const PD& n, const PD& alternativa) {
     const float modulo = n.module();
     if (modulo > 1e-8f) return n / modulo;
@@ -40,6 +51,38 @@ PD rotar(const PD& vector, const PD& grados) {
               sin(z) * x2 + cos(z) * y1,
               z2, 0.0f);
 }
+
+class DispositivoEmbree {
+public:
+    DispositivoEmbree() : dispositivo(rtcNewDevice(nullptr)) {
+        if (dispositivo == nullptr) {
+            const RTCError error = rtcGetDeviceError(nullptr);
+            throw runtime_error(string("No se pudo crear el dispositivo Embree: ") +
+                                rtcGetErrorString(error));
+        }
+    }
+
+    ~DispositivoEmbree() {
+        if (dispositivo != nullptr) rtcReleaseDevice(dispositivo);
+    }
+
+    RTCDevice dispositivo;
+};
+
+RTCDevice obtenerDispositivoEmbree() {
+    static DispositivoEmbree compartido;
+    return compartido.dispositivo;
+}
+
+bool comprobarErrorEmbree(RTCDevice dispositivo, const char* operacion,
+                          bool resultadoValido = true) {
+    const RTCError error = rtcGetDeviceError(dispositivo);
+    if (error == RTC_ERROR_NONE && resultadoValido) return false;
+    cerr << "Error de Embree al " << operacion << ": "
+         << (error == RTC_ERROR_NONE ? "resultado invalido" : rtcGetErrorString(error))
+         << endl;
+    return true;
+}
 }
 
 Malla::Malla(const string& rutaModelo, PD escala, PD posicion, PD rotacion, bool suavizado,
@@ -54,7 +97,15 @@ Malla::Malla(const string& rutaModelo, PD escala, PD posicion, PD rotacion, bool
     }
 
     cargarModelo(rutaModelo, escala, posicion, rotacion);
-    if (!triangulos.empty()) construirEscena();
+    if (!vertices.empty() && !caras.empty() && construirEscena()) return;
+    vertices.clear();
+    caras.clear();
+    normales.clear();
+}
+
+Malla::~Malla() {
+    if (escenaEmbree != nullptr) rtcReleaseScene(escenaEmbree);
+    if (dispositivoEmbree != nullptr) rtcReleaseDevice(dispositivoEmbree);
 }
 
 void Malla::cargarModelo(const string& rutaModelo, PD escala, PD posicion, PD rotacion) {
@@ -68,9 +119,34 @@ void Malla::cargarModelo(const string& rutaModelo, PD escala, PD posicion, PD ro
         return;
     }
 
-    vector<PD> vertices;
-    vector<PD> normales;
-    vector<array<size_t, 3>> caras;
+    size_t verticesTotales = 0;
+    size_t carasTotales = 0;
+    for (unsigned int i = 0; i < escena->mNumMeshes; ++i) {
+        const aiMesh* malla = escena->mMeshes[i];
+        if (malla == nullptr || malla->mVertices == nullptr || malla->mNumVertices == 0)
+            continue;
+        if (malla->mNumVertices > numeric_limits<size_t>::max() - verticesTotales ||
+            malla->mNumFaces > numeric_limits<size_t>::max() - carasTotales) {
+            cerr << "La malla excede el espacio de indices disponible: " << rutaModelo << endl;
+            return;
+        }
+        verticesTotales += malla->mNumVertices;
+        carasTotales += malla->mNumFaces;
+    }
+    if (verticesTotales > static_cast<uint64_t>(numeric_limits<uint32_t>::max()) + 1) {
+        cerr << "La malla tiene demasiados vertices para indices Embree de 32 bits: "
+             << rutaModelo << endl;
+        return;
+    }
+
+    vertices.reserve(verticesTotales);
+    caras.reserve(carasTotales);
+    const size_t maxIndice = numeric_limits<uint32_t>::max();
+    vector<uint8_t> normalesImportadas;
+    if (suavizado) {
+        normales.reserve(verticesTotales);
+        normalesImportadas.reserve(verticesTotales);
+    }
 
     for (unsigned int indiceMalla = 0; indiceMalla < escena->mNumMeshes; ++indiceMalla) {
         const aiMesh* malla = escena->mMeshes[indiceMalla];
@@ -82,16 +158,19 @@ void Malla::cargarModelo(const string& rutaModelo, PD escala, PD posicion, PD ro
             const aiVector3D& v = malla->mVertices[i];
             const PD verticeEscalado(v.x * escala[0], v.y * escala[1], v.z * escala[2], 0.0f);
             const PD vertice = rotar(verticeEscalado, rotacion);
-            vertices.emplace_back(posicion[0] + vertice[0],
-                                  posicion[1] + vertice[1],
-                                  posicion[2] + vertice[2], 1.0f);
+            vertices.push_back({posicion[0] + vertice[0],
+                                posicion[1] + vertice[1],
+                                posicion[2] + vertice[2]});
 
-            if (malla->HasNormals()) {
+            if (suavizado && malla->HasNormals()) {
                 const aiVector3D& n = malla->mNormals[i];
                 const PD normalEscalada(n.x / escala[0], n.y / escala[1], n.z / escala[2], 0.0f);
-                normales.push_back(normalizada(rotar(normalEscalada, rotacion), PD(0, 1, 0, 0)));
-            } else {
-                normales.emplace_back(0, 0, 0, 0);
+                normales.push_back(componentes(
+                    normalizada(rotar(normalEscalada, rotacion), PD(0, 1, 0, 0))));
+                normalesImportadas.push_back(1);
+            } else if (suavizado) {
+                normales.push_back({0.0f, 0.0f, 0.0f});
+                normalesImportadas.push_back(0);
             }
         }
 
@@ -113,9 +192,16 @@ void Malla::cargarModelo(const string& rutaModelo, PD escala, PD posicion, PD ro
             }
 
             for (unsigned int j = 1; j + 1 < cara.mNumIndices; ++j) {
-                caras.push_back({baseVertice + cara.mIndices[0],
-                                 baseVertice + cara.mIndices[j],
-                                 baseVertice + cara.mIndices[j + 1]});
+                const size_t i0 = baseVertice + cara.mIndices[0];
+                const size_t i1 = baseVertice + cara.mIndices[j];
+                const size_t i2 = baseVertice + cara.mIndices[j + 1];
+                if (i0 > maxIndice || i1 > maxIndice || i2 > maxIndice) {
+                    cerr << "Cara fuera del rango de indices Embree en " << rutaModelo << endl;
+                    continue;
+                }
+                caras.push_back({static_cast<uint32_t>(i0),
+                                 static_cast<uint32_t>(i1),
+                                 static_cast<uint32_t>(i2)});
             }
         }
     }
@@ -125,193 +211,160 @@ void Malla::cargarModelo(const string& rutaModelo, PD escala, PD posicion, PD ro
         return;
     }
 
-    vector<PD> normalesVertices(vertices.size(), PD(0, 0, 0, 0));
-    for (const auto& cara : caras) {
-        const size_t i0 = cara[0], i1 = cara[1], i2 = cara[2];
-        PD n = (vertices[i1] - vertices[i0]).cross(vertices[i2] - vertices[i0]);
-        if (n.module() <= 1e-8f) continue;
-        normalesVertices[i0] = normalesVertices[i0] + n;
-        normalesVertices[i1] = normalesVertices[i1] + n;
-        normalesVertices[i2] = normalesVertices[i2] + n;
-    }
-    for (PD& n : normalesVertices) n = normalizada(n, PD(0, 1, 0, 0));
-
-    for (const auto& cara : caras) {
-        const size_t i0 = cara[0], i1 = cara[1], i2 = cara[2];
-        const PD& p1 = vertices[i0];
-        const PD& p2 = vertices[i1];
-        const PD& p3 = vertices[i2];
-        PD normalCara = (p2 - p1).cross(p3 - p1);
+    size_t carasValidas = 0;
+    for (size_t i = 0; i < caras.size(); ++i) {
+        const auto cara = caras[i];
+        const PD p0 = comoPunto(vertices[cara[0]]);
+        const PD p1 = comoPunto(vertices[cara[1]]);
+        const PD p2 = comoPunto(vertices[cara[2]]);
+        const PD normalCara = (p1 - p0).cross(p2 - p0);
         if (normalCara.module() <= 1e-8f) continue;
-        normalCara = normalizada(normalCara, PD(0, 1, 0, 0));
 
-        Triangulo triangulo(p1, p2, p3, emision, reflectancia, coeficientesMedio, indiceRefraccion);
-        const PD& n0 = normales[i0].module() > 1e-8f ? normales[i0] :
-                       (suavizado ? normalesVertices[i0] : normalCara);
-        const PD& n1 = normales[i1].module() > 1e-8f ? normales[i1] :
-                       (suavizado ? normalesVertices[i1] : normalCara);
-        const PD& n2 = normales[i2].module() > 1e-8f ? normales[i2] :
-                       (suavizado ? normalesVertices[i2] : normalCara);
-        triangulos.push_back(TrianguloMalla{std::move(triangulo), n0, n1, n2});
+        caras[carasValidas++] = cara;
+        if (suavizado) {
+            for (const uint32_t indice : cara) {
+                if (normalesImportadas[indice] != 0) continue;
+                for (int eje = 0; eje < 3; ++eje)
+                    normales[indice][eje] += normalCara[eje];
+            }
+        }
+    }
+    caras.resize(carasValidas);
+    if (caras.empty()) {
+        cerr << "La malla no contiene triangulos validos: " << rutaModelo << endl;
+        return;
     }
 
-    cout << "Malla cargada: " << triangulos.size() << " triangulos desde " << rutaModelo << endl;
-}
-
-void Malla::construirEscena() {
-    nodosBVH.clear();
-    indicesBVH.resize(triangulos.size());
-    iota(indicesBVH.begin(), indicesBVH.end(), 0);
-    construirNodoBVH(0, indicesBVH.size());
-}
-
-int Malla::construirNodoBVH(size_t inicio, size_t fin) {
-    const int indiceNodo = static_cast<int>(nodosBVH.size());
-    nodosBVH.emplace_back();
-    NodoBVH& nodo = nodosBVH.back();
-
-    nodo.minimo = {numeric_limits<float>::infinity(), numeric_limits<float>::infinity(), numeric_limits<float>::infinity()};
-    nodo.maximo = {-numeric_limits<float>::infinity(), -numeric_limits<float>::infinity(), -numeric_limits<float>::infinity()};
-
-    array<float, 3> centroMin = nodo.minimo;
-    array<float, 3> centroMax = nodo.maximo;
-    for (size_t i = inicio; i < fin; ++i) {
-        const Triangulo& t = triangulos[indicesBVH[i]].triangulo;
-        for (int eje = 0; eje < 3; ++eje) {
-            const float a = t.p1[eje], b = t.p2[eje], c = t.p3[eje];
-            nodo.minimo[eje] = min(nodo.minimo[eje], min(a, min(b, c)));
-            nodo.maximo[eje] = max(nodo.maximo[eje], max(a, max(b, c)));
-            const float centro = (a + b + c) / 3.0f;
-            centroMin[eje] = min(centroMin[eje], centro);
-            centroMax[eje] = max(centroMax[eje], centro);
+    if (suavizado) {
+        const PD normalAlternativa(0, 1, 0, 0);
+        for (size_t i = 0; i < normales.size(); ++i) {
+            if (normalesImportadas[i] == 0)
+                normales[i] = componentes(normalizada(comoVector(normales[i]), normalAlternativa));
         }
     }
 
-    const size_t cantidad = fin - inicio;
-    if (cantidad <= 4) {
-        nodo.inicio = inicio;
-        nodo.cantidad = cantidad;
-        return indiceNodo;
-    }
-
-    int ejeMayor = 0;
-    for (int eje = 1; eje < 3; ++eje) {
-        if (centroMax[eje] - centroMin[eje] > centroMax[ejeMayor] - centroMin[ejeMayor])
-            ejeMayor = eje;
-    }
-    const size_t medio = inicio + cantidad / 2;
-    nth_element(indicesBVH.begin() + static_cast<ptrdiff_t>(inicio),
-                indicesBVH.begin() + static_cast<ptrdiff_t>(medio),
-                indicesBVH.begin() + static_cast<ptrdiff_t>(fin),
-                [&](size_t ia, size_t ib) {
-                    const Triangulo& a = triangulos[ia].triangulo;
-                    const Triangulo& b = triangulos[ib].triangulo;
-                    const float ca = (a.p1[ejeMayor] + a.p2[ejeMayor] + a.p3[ejeMayor]) / 3.0f;
-                    const float cb = (b.p1[ejeMayor] + b.p2[ejeMayor] + b.p3[ejeMayor]) / 3.0f;
-                    return ca < cb;
-                });
-
-    // No conservar referencias a elementos de nodosBVH entre llamadas recursivas:
-    // emplace_back puede realocar el vector.
-    const int izquierdo = construirNodoBVH(inicio, medio);
-    const int derecho = construirNodoBVH(medio, fin);
-    nodosBVH[indiceNodo].izquierdo = izquierdo;
-    nodosBVH[indiceNodo].derecho = derecho;
-    return indiceNodo;
+    cout << "Malla cargada: " << caras.size() << " triangulos desde " << rutaModelo << endl;
 }
 
-bool Malla::cajaInterseca(const NodoBVH& nodo, const Ray& ray, float distanciaMaxima) const {
-    float tMin = 0.0f;
-    float tMax = distanciaMaxima;
-    for (int eje = 0; eje < 3; ++eje) {
-        const float origen = ray.origen[eje];
-        const float direccion = ray.direccion[eje];
-        if (fabs(direccion) < 1e-8f) {
-            if (origen < nodo.minimo[eje] || origen > nodo.maximo[eje]) return false;
-            continue;
-        }
-        float t1 = (nodo.minimo[eje] - origen) / direccion;
-        float t2 = (nodo.maximo[eje] - origen) / direccion;
-        if (t1 > t2) swap(t1, t2);
-        tMin = max(tMin, t1);
-        tMax = min(tMax, t2);
-        if (tMax < tMin) return false;
+bool Malla::construirEscena() {
+    if (caras.size() > static_cast<uint64_t>(numeric_limits<uint32_t>::max()) + 1) {
+        cerr << "La malla tiene demasiadas caras para Embree." << endl;
+        return false;
     }
+
+    dispositivoEmbree = obtenerDispositivoEmbree();
+    rtcRetainDevice(dispositivoEmbree);
+
+    RTCScene escena = rtcNewScene(dispositivoEmbree);
+    if (comprobarErrorEmbree(dispositivoEmbree, "crear la escena", escena != nullptr)) {
+        if (escena != nullptr) rtcReleaseScene(escena);
+        return false;
+    }
+
+    rtcSetSceneFlags(escena, RTC_SCENE_FLAG_COMPACT);
+    if (comprobarErrorEmbree(dispositivoEmbree, "configurar la escena compacta")) {
+        rtcReleaseScene(escena);
+        return false;
+    }
+
+    RTCGeometry geometria = rtcNewGeometry(dispositivoEmbree, RTC_GEOMETRY_TYPE_TRIANGLE);
+    if (comprobarErrorEmbree(dispositivoEmbree, "crear la geometria", geometria != nullptr)) {
+        if (geometria != nullptr) rtcReleaseGeometry(geometria);
+        rtcReleaseScene(escena);
+        return false;
+    }
+
+    rtcSetSharedGeometryBuffer(geometria, RTC_BUFFER_TYPE_VERTEX, 0, RTC_FORMAT_FLOAT3,
+                               vertices.data(), 0, sizeof(vertices[0]), vertices.size());
+    if (comprobarErrorEmbree(dispositivoEmbree, "compartir el buffer de vertices")) {
+        rtcReleaseGeometry(geometria);
+        rtcReleaseScene(escena);
+        return false;
+    }
+
+    rtcSetSharedGeometryBuffer(geometria, RTC_BUFFER_TYPE_INDEX, 0, RTC_FORMAT_UINT3,
+                               caras.data(), 0, sizeof(caras[0]), caras.size());
+    if (comprobarErrorEmbree(dispositivoEmbree, "compartir el buffer de caras")) {
+        rtcReleaseGeometry(geometria);
+        rtcReleaseScene(escena);
+        return false;
+    }
+
+    rtcCommitGeometry(geometria);
+    if (comprobarErrorEmbree(dispositivoEmbree, "confirmar la geometria")) {
+        rtcReleaseGeometry(geometria);
+        rtcReleaseScene(escena);
+        return false;
+    }
+
+    const unsigned int idGeometria = rtcAttachGeometry(escena, geometria);
+    rtcReleaseGeometry(geometria);
+    if (comprobarErrorEmbree(dispositivoEmbree, "adjuntar la geometria",
+                             idGeometria != RTC_INVALID_GEOMETRY_ID)) {
+        rtcReleaseScene(escena);
+        return false;
+    }
+
+    rtcCommitScene(escena);
+    if (comprobarErrorEmbree(dispositivoEmbree, "construir la aceleracion de la escena")) {
+        rtcReleaseScene(escena);
+        return false;
+    }
+
+    escenaEmbree = escena;
     return true;
 }
 
-PD Malla::interpolarNormal(const TrianguloMalla& t, const PD& punto) const {
-    const PD& p0 = t.triangulo.p1;
-    const PD& p1 = t.triangulo.p2;
-    const PD& p2 = t.triangulo.p3;
-    const PD e0 = p1 - p0;
-    const PD e1 = p2 - p0;
-    const PD v = punto - p0;
-
-    const float d00 = e0.dot(e0);
-    const float d01 = e0.dot(e1);
-    const float d11 = e1.dot(e1);
-    const float d20 = v.dot(e0);
-    const float d21 = v.dot(e1);
-    const float denominador = d00 * d11 - d01 * d01;
-    if (fabs(denominador) < 1e-12f) return t.triangulo.normal;
-
-    const float b1 = (d11 * d20 - d01 * d21) / denominador;
-    const float b2 = (d00 * d21 - d01 * d20) / denominador;
-    const float b0 = 1.0f - b1 - b2;
-    return normalizada(b0 * t.n1 + b1 * t.n2 + b2 * t.n3, t.triangulo.normal);
-}
-
 bool Malla::intersecta(const Ray& ray, PD& puntoInterseccionOut, PD& normalOut) const {
-    if (triangulos.empty()) return false;
+    if (caras.empty() || escenaEmbree == nullptr) return false;
 
-    bool hayInterseccion = false;
-    float distanciaMasCercana = numeric_limits<float>::infinity();
-    PD puntoMasCercano;
-    PD normalMasCercana;
+    RTCRayHit rayoImpacto{};
+    rayoImpacto.ray.org_x = ray.origen[0];
+    rayoImpacto.ray.org_y = ray.origen[1];
+    rayoImpacto.ray.org_z = ray.origen[2];
+    rayoImpacto.ray.dir_x = ray.direccion[0];
+    rayoImpacto.ray.dir_y = ray.direccion[1];
+    rayoImpacto.ray.dir_z = ray.direccion[2];
+    rayoImpacto.ray.tnear = 0.0f;
+    rayoImpacto.ray.tfar = numeric_limits<float>::infinity();
+    rayoImpacto.ray.time = 0.0f;
+    rayoImpacto.ray.mask = 0xFFFFFFFF;
+    rayoImpacto.ray.id = 0;
+    rayoImpacto.ray.flags = 0;
+    rayoImpacto.hit.geomID = RTC_INVALID_GEOMETRY_ID;
+    rayoImpacto.hit.primID = RTC_INVALID_GEOMETRY_ID;
+    for (unsigned int& idInstancia : rayoImpacto.hit.instID)
+        idInstancia = RTC_INVALID_GEOMETRY_ID;
 
-    auto probarTriangulo = [&](size_t indice) {
-        PD punto, normal;
-        if (!triangulos[indice].triangulo.intersecta(ray, punto, normal)) return;
-        const float distancia = (punto - ray.origen).module();
-        if (distancia < distanciaMasCercana) {
-            distanciaMasCercana = distancia;
-            puntoMasCercano = punto;
-            normalMasCercana = triangulos[indice].triangulo.normal;
-            if (suavizado) {
-                // La normal suavizada solo vale si ve el rayo por el mismo lado que la cara
-                // real. Si no, Ray::intersecta confunde fuera con dentro, gira la normal y
-                // los rayos de sombra salen por el otro lado de la superficie.
-                const PD suave = interpolarNormal(triangulos[indice], punto);
-                if (suave.dot(ray.direccion) * normalMasCercana.dot(ray.direccion) > 0.0f)
-                    normalMasCercana = suave;
-            }
-            hayInterseccion = true;
-        }
-    };
-
-    if (!usarBVH || nodosBVH.empty()) {
-        for (size_t i = 0; i < triangulos.size(); ++i) probarTriangulo(i);
-    } else {
-        vector<int> pendientes{0};
-        while (!pendientes.empty()) {
-            const int indiceNodo = pendientes.back();
-            pendientes.pop_back();
-            const NodoBVH& nodo = nodosBVH[indiceNodo];
-            if (!cajaInterseca(nodo, ray, distanciaMasCercana)) continue;
-            if (nodo.esHoja()) {
-                for (size_t i = nodo.inicio; i < nodo.inicio + nodo.cantidad; ++i)
-                    probarTriangulo(indicesBVH[i]);
-            } else {
-                pendientes.push_back(nodo.izquierdo);
-                pendientes.push_back(nodo.derecho);
-            }
-        }
+    RTCIntersectArguments argumentos;
+    rtcInitIntersectArguments(&argumentos);
+    rtcIntersect1(escenaEmbree, &rayoImpacto, &argumentos);
+    if (rayoImpacto.hit.geomID == RTC_INVALID_GEOMETRY_ID) return false;
+    if (rayoImpacto.hit.primID >= caras.size()) {
+        cerr << "Embree devolvio un indice de triangulo invalido." << endl;
+        return false;
     }
 
-    if (hayInterseccion) {
-        puntoInterseccionOut = puntoMasCercano;
-        normalOut = normalMasCercana;
+    const PD punto = ray.origen + ray.direccion * rayoImpacto.ray.tfar;
+    puntoInterseccionOut = punto;
+    const PD normalCara = normalizada(
+        PD(rayoImpacto.hit.Ng_x, rayoImpacto.hit.Ng_y, rayoImpacto.hit.Ng_z, 0.0f),
+        PD(0.0f, 1.0f, 0.0f, 0.0f));
+    normalOut = normalCara;
+
+    if (suavizado) {
+        const auto& cara = caras[rayoImpacto.hit.primID];
+        const float u = rayoImpacto.hit.u;
+        const float v = rayoImpacto.hit.v;
+        const PD normalSuave =
+            (1.0f - u - v) * comoVector(normales[cara[0]]) +
+            u * comoVector(normales[cara[1]]) +
+            v * comoVector(normales[cara[2]]);
+        const PD normalSuaveNormalizada = normalizada(normalSuave, normalCara);
+        // Evita invertir la orientación de la cara al interpolar normales.
+        if (normalSuaveNormalizada.dot(ray.direccion) * normalCara.dot(ray.direccion) > 0.0f)
+            normalOut = normalSuaveNormalizada;
     }
-    return hayInterseccion;
+
+    return true;
 }

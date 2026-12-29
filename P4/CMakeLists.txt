@@ -11,6 +11,7 @@ find_package(PNG REQUIRED)
 find_package(OpenEXR REQUIRED)
 find_package(OpenMP REQUIRED)
 find_package(assimp CONFIG REQUIRED)
+find_package(embree 4 CONFIG REQUIRED)
 
 add_executable(main
 main.cpp
@@ -25,7 +26,7 @@ primitivas/triangulo.cpp
 primitivas/malla.cpp
 )
 
-target_link_libraries(main PRIVATE Eigen3::Eigen PNG::PNG OpenEXR::OpenEXR OpenMP::OpenMP_CXX assimp::assimp)
+target_link_libraries(main PRIVATE Eigen3::Eigen PNG::PNG OpenEXR::OpenEXR OpenMP::OpenMP_CXX assimp::assimp embree)
 
 if(MSVC)
 target_compile_options(main PRIVATE /W4)
