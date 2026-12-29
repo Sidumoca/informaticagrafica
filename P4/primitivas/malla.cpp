@@ -1,13 +1,14 @@
 #include "malla.hpp"
 
+#include <assimp/Importer.hpp>
+#include <assimp/postprocess.h>
+#include <assimp/scene.h>
+
 #include <algorithm>
 #include <cmath>
-#include <exception>
-#include <fstream>
 #include <iostream>
 #include <limits>
 #include <numeric>
-#include <sstream>
 #include <string>
 #include <utility>
 #include <vector>
@@ -17,41 +18,6 @@ using namespace std;
 bool Malla::usarBVH = true;
 
 namespace {
-struct ReferenciaCara {
-    int vertice = -1;
-    int normal = -1;
-};
-
-struct CaraOBJ {
-    vector<ReferenciaCara> vertices;
-};
-
-int resolverIndice(int indiceOBJ, size_t cantidad) {
-    if (indiceOBJ > 0) return indiceOBJ - 1;
-    if (indiceOBJ < 0) return static_cast<int>(cantidad) + indiceOBJ;
-    return -1;
-}
-
-ReferenciaCara leerReferencia(const string& token, size_t numVertices, size_t numNormales) {
-    ReferenciaCara ref;
-    string parte;
-    stringstream ss(token);
-    vector<string> partes;
-    while (getline(ss, parte, '/')) partes.push_back(parte);
-
-    try {
-        if (!partes.empty() && !partes[0].empty())
-            ref.vertice = resolverIndice(stoi(partes[0]), numVertices);
-        // OBJ admite v, v/vt, v//vn y v/vt/vn.
-        if (partes.size() >= 3 && !partes[2].empty())
-            ref.normal = resolverIndice(stoi(partes[2]), numNormales);
-    } catch (const exception&) {
-        ref.vertice = -1;
-        ref.normal = -1;
-    }
-    return ref;
-}
-
 PD normalizada(const PD& n, const PD& alternativa) {
     const float modulo = n.module();
     if (modulo > 1e-8f) return n / modulo;
@@ -59,134 +25,137 @@ PD normalizada(const PD& n, const PD& alternativa) {
     if (moduloAlternativa > 1e-8f) return alternativa / moduloAlternativa;
     return PD(0.0f, 1.0f, 0.0f, 0.0f);
 }
+
+PD rotar(const PD& vector, const PD& grados) {
+    constexpr float gradosARadianes = static_cast<float>(M_PI) / 180.0f;
+    const float x = grados[0] * gradosARadianes;
+    const float y = grados[1] * gradosARadianes;
+    const float z = grados[2] * gradosARadianes;
+
+    const float y1 = cos(x) * vector[1] - sin(x) * vector[2];
+    const float z1 = sin(x) * vector[1] + cos(x) * vector[2];
+    const float x2 = cos(y) * vector[0] + sin(y) * z1;
+    const float z2 = -sin(y) * vector[0] + cos(y) * z1;
+    return PD(cos(z) * x2 - sin(z) * y1,
+              sin(z) * x2 + cos(z) * y1,
+              z2, 0.0f);
+}
 }
 
-Malla::Malla(const string& rutaObj, float escala, PD posicion, bool suavizado,
+Malla::Malla(const string& rutaModelo, PD escala, PD posicion, PD rotacion, bool suavizado,
              Emision emisionIn, Reflectancia reflectanciaIn,
              CoeficientesMedio coeficientesMedioIn, float indiceRefraccionIn)
     : Primitiva(emisionIn, reflectanciaIn, coeficientesMedioIn, indiceRefraccionIn),
       suavizado(suavizado) {
-    if (!posicion.isPoint()) {
-        cerr << "La posicion de la malla debe ser un punto." << endl;
+    if (!posicion.isPoint() || std::fabs(escala[0]) <= 1e-8f ||
+        std::fabs(escala[1]) <= 1e-8f || std::fabs(escala[2]) <= 1e-8f) {
+        cerr << "La posicion y escala de la malla deben ser validas." << endl;
         return;
     }
 
-    cargarObj(rutaObj, escala, posicion);
+    cargarModelo(rutaModelo, escala, posicion, rotacion);
     if (!triangulos.empty()) construirEscena();
 }
 
-void Malla::cargarObj(const string& rutaObj, float escala, PD posicion) {
-    ifstream fichero(rutaObj);
-    if (!fichero) {
-        cerr << "No se puede abrir el fichero de la malla: " << rutaObj << endl;
+void Malla::cargarModelo(const string& rutaModelo, PD escala, PD posicion, PD rotacion) {
+    Assimp::Importer importer;
+    const aiScene* escena = importer.ReadFile(
+        rutaModelo, aiProcess_Triangulate | aiProcess_PreTransformVertices);
+    if (escena == nullptr || escena->mRootNode == nullptr ||
+        (escena->mFlags & AI_SCENE_FLAGS_INCOMPLETE) != 0) {
+        cerr << "No se puede cargar la malla " << rutaModelo << ": "
+             << importer.GetErrorString() << endl;
         return;
     }
 
     vector<PD> vertices;
     vector<PD> normales;
-    vector<CaraOBJ> caras;
-    string linea;
-    size_t numeroLinea = 0;
+    vector<array<size_t, 3>> caras;
 
-    while (getline(fichero, linea)) {
-        ++numeroLinea;
-        istringstream entrada(linea);
-        string tipo;
-        entrada >> tipo;
-        if (tipo.empty() || tipo[0] == '#') continue;
+    for (unsigned int indiceMalla = 0; indiceMalla < escena->mNumMeshes; ++indiceMalla) {
+        const aiMesh* malla = escena->mMeshes[indiceMalla];
+        if (malla == nullptr || malla->mVertices == nullptr || malla->mNumVertices == 0)
+            continue;
 
-        if (tipo == "v") {
-            float x, y, z;
-            if (!(entrada >> x >> y >> z)) {
-                cerr << "Vertice no valido en " << rutaObj << ":" << numeroLinea << endl;
+        const size_t baseVertice = vertices.size();
+        for (unsigned int i = 0; i < malla->mNumVertices; ++i) {
+            const aiVector3D& v = malla->mVertices[i];
+            const PD verticeEscalado(v.x * escala[0], v.y * escala[1], v.z * escala[2], 0.0f);
+            const PD vertice = rotar(verticeEscalado, rotacion);
+            vertices.emplace_back(posicion[0] + vertice[0],
+                                  posicion[1] + vertice[1],
+                                  posicion[2] + vertice[2], 1.0f);
+
+            if (malla->HasNormals()) {
+                const aiVector3D& n = malla->mNormals[i];
+                const PD normalEscalada(n.x / escala[0], n.y / escala[1], n.z / escala[2], 0.0f);
+                normales.push_back(normalizada(rotar(normalEscalada, rotacion), PD(0, 1, 0, 0)));
+            } else {
+                normales.emplace_back(0, 0, 0, 0);
+            }
+        }
+
+        if (malla->mFaces == nullptr) continue;
+        for (unsigned int i = 0; i < malla->mNumFaces; ++i) {
+            const aiFace& cara = malla->mFaces[i];
+            if (cara.mIndices == nullptr || cara.mNumIndices < 3) continue;
+
+            bool indicesValidos = true;
+            for (unsigned int j = 0; j < cara.mNumIndices; ++j) {
+                if (cara.mIndices[j] >= malla->mNumVertices) {
+                    indicesValidos = false;
+                    break;
+                }
+            }
+            if (!indicesValidos) {
+                cerr << "Cara con indice de vertice invalido en " << rutaModelo << endl;
                 continue;
             }
-            vertices.emplace_back(posicion[0] + escala * x,
-                                  posicion[1] + escala * y,
-                                  posicion[2] + escala * z, 1.0f);
-        } else if (tipo == "vn") {
-            float x, y, z;
-            if (!(entrada >> x >> y >> z)) {
-                cerr << "Normal no valida en " << rutaObj << ":" << numeroLinea << endl;
-                continue;
+
+            for (unsigned int j = 1; j + 1 < cara.mNumIndices; ++j) {
+                caras.push_back({baseVertice + cara.mIndices[0],
+                                 baseVertice + cara.mIndices[j],
+                                 baseVertice + cara.mIndices[j + 1]});
             }
-            normales.push_back(normalizada(PD(x, y, z, 0.0f), PD(0, 1, 0, 0)));
-        } else if (tipo == "f") {
-            CaraOBJ cara;
-            string token;
-            while (entrada >> token) {
-                if (!token.empty() && token[0] == '#') break;
-                cara.vertices.push_back(leerReferencia(token, vertices.size(), normales.size()));
-            }
-            if (cara.vertices.size() >= 3) caras.push_back(std::move(cara));
-            else cerr << "Cara ignorada en " << rutaObj << ":" << numeroLinea << endl;
         }
     }
 
     if (vertices.empty() || caras.empty()) {
-        cerr << "El OBJ no contiene vertices o caras: " << rutaObj << endl;
+        cerr << "La malla no contiene vertices o caras: " << rutaModelo << endl;
         return;
     }
 
-    // Si faltan normales en el OBJ, calculamos normales de vértice promediando
-    // las normales de las caras adyacentes (ponderación por área).
     vector<PD> normalesVertices(vertices.size(), PD(0, 0, 0, 0));
-    for (const CaraOBJ& cara : caras) {
-        for (size_t i = 1; i + 1 < cara.vertices.size(); ++i) {
-            const int i0 = cara.vertices[0].vertice;
-            const int i1 = cara.vertices[i].vertice;
-            const int i2 = cara.vertices[i + 1].vertice;
-            if (i0 < 0 || i1 < 0 || i2 < 0 ||
-                static_cast<size_t>(i0) >= vertices.size() ||
-                static_cast<size_t>(i1) >= vertices.size() ||
-                static_cast<size_t>(i2) >= vertices.size()) continue;
-            PD n = (vertices[i1] - vertices[i0]).cross(vertices[i2] - vertices[i0]);
-            if (n.module() <= 1e-8f) continue;
-            normalesVertices[i0] = normalesVertices[i0] + n;
-            normalesVertices[i1] = normalesVertices[i1] + n;
-            normalesVertices[i2] = normalesVertices[i2] + n;
-        }
+    for (const auto& cara : caras) {
+        const size_t i0 = cara[0], i1 = cara[1], i2 = cara[2];
+        PD n = (vertices[i1] - vertices[i0]).cross(vertices[i2] - vertices[i0]);
+        if (n.module() <= 1e-8f) continue;
+        normalesVertices[i0] = normalesVertices[i0] + n;
+        normalesVertices[i1] = normalesVertices[i1] + n;
+        normalesVertices[i2] = normalesVertices[i2] + n;
     }
     for (PD& n : normalesVertices) n = normalizada(n, PD(0, 1, 0, 0));
 
-    for (const CaraOBJ& cara : caras) {
-        // OBJ permite polígonos: se triangulan como un abanico.
-        for (size_t i = 1; i + 1 < cara.vertices.size(); ++i) {
-            const ReferenciaCara refs[3] = {cara.vertices[0], cara.vertices[i], cara.vertices[i + 1]};
-            bool indicesValidos = true;
-            for (const auto& ref : refs) {
-                if (ref.vertice < 0 || static_cast<size_t>(ref.vertice) >= vertices.size())
-                    indicesValidos = false;
-            }
-            if (!indicesValidos) {
-                cerr << "Cara con indice de vertice invalido en " << rutaObj << endl;
-                continue;
-            }
+    for (const auto& cara : caras) {
+        const size_t i0 = cara[0], i1 = cara[1], i2 = cara[2];
+        const PD& p1 = vertices[i0];
+        const PD& p2 = vertices[i1];
+        const PD& p3 = vertices[i2];
+        PD normalCara = (p2 - p1).cross(p3 - p1);
+        if (normalCara.module() <= 1e-8f) continue;
+        normalCara = normalizada(normalCara, PD(0, 1, 0, 0));
 
-            const PD& p1 = vertices[refs[0].vertice];
-            const PD& p2 = vertices[refs[1].vertice];
-            const PD& p3 = vertices[refs[2].vertice];
-            PD normalCara = (p2 - p1).cross(p3 - p1);
-            if (normalCara.module() <= 1e-8f) continue;
-            normalCara = normalizada(normalCara, PD(0, 1, 0, 0));
-
-            Triangulo triangulo(p1, p2, p3, emision, reflectancia, coeficientesMedio, indiceRefraccion);
-            PD n[3];
-            for (int j = 0; j < 3; ++j) {
-                const int indiceNormal = refs[j].normal;
-                if (indiceNormal >= 0 && static_cast<size_t>(indiceNormal) < normales.size()) {
-                    n[j] = normales[indiceNormal];
-                } else if (suavizado) {
-                    n[j] = normalesVertices[refs[j].vertice];
-                } else {
-                    n[j] = normalCara;
-                }
-            }
-            triangulos.push_back(TrianguloMalla{std::move(triangulo), n[0], n[1], n[2]});
-        }
+        Triangulo triangulo(p1, p2, p3, emision, reflectancia, coeficientesMedio, indiceRefraccion);
+        const PD& n0 = normales[i0].module() > 1e-8f ? normales[i0] :
+                       (suavizado ? normalesVertices[i0] : normalCara);
+        const PD& n1 = normales[i1].module() > 1e-8f ? normales[i1] :
+                       (suavizado ? normalesVertices[i1] : normalCara);
+        const PD& n2 = normales[i2].module() > 1e-8f ? normales[i2] :
+                       (suavizado ? normalesVertices[i2] : normalCara);
+        triangulos.push_back(TrianguloMalla{std::move(triangulo), n0, n1, n2});
     }
 
-    cout << "Malla cargada: " << triangulos.size() << " triangulos desde " << rutaObj << endl;
+    cout << "Malla cargada: " << triangulos.size() << " triangulos desde " << rutaModelo << endl;
 }
 
 void Malla::construirEscena() {

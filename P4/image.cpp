@@ -1,5 +1,6 @@
 #include "image.hpp"
 #include <cmath>
+#include <string>
 
 Image::Image(unsigned int widthIN, unsigned int heightIN, bool isHDRIN)
     :isHDR(isHDRIN), width(widthIN), height(heightIN)
@@ -18,6 +19,8 @@ Image::Image(const char *path, bool isHDRIN)
 
 void Image::write(const char *path){
 	if(this->isHDR){
+		std::string outputPath = std::string(path) + ".exr";
+		path = outputPath.c_str();
 
         Array2D<Rgba> pixels(height, width);
         for (unsigned int y=0; y<height; y++)
@@ -39,6 +42,9 @@ void Image::write(const char *path){
         }
 
 	} else { //es LDR
+		std::string outputPath = std::string(path) + ".png";
+		path = outputPath.c_str();
+		
 		FILE *fp = fopen(path, "wb");
 		if (!fp) {
 			std::cerr << "Error abriendo " << path << " para escritura" << std::endl;

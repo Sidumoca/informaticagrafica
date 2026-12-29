@@ -239,6 +239,7 @@ bool Ray::intersecta(const Escena& escena, PD& puntoInterseccionOut, Emision& em
 			if(sigmaT.r > 0.0f) albedo = max(albedo, sigmaS.r / sigmaT.r);
 			if(sigmaT.g > 0.0f) albedo = max(albedo, sigmaS.g / sigmaT.g);
 			if(sigmaT.b > 0.0f) albedo = max(albedo, sigmaS.b / sigmaT.b);
+			albedo = min(albedo, 0.95f); //como poco hay un 5% de probabilidad de absorcion 
 
 			if(!(uniforme01() < albedo)) return true; //si es absorcion
 

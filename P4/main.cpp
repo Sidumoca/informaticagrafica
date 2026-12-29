@@ -1,4 +1,5 @@
 // En P4  "cmake -S . -B build", "cmake --build ./build/" y "./build/main ./escenas/<archivo.json>"
+// Cada escena guarda una salida PNG con curva gamma en outputs/.
 
 #include <vector>
 #include <iostream>
@@ -6,6 +7,7 @@
 #include <filesystem>
 #include <memory>
 #include <string>
+#include <utility>
 #include "primitivas/triangulo.hpp"
 #include "primitivas/esfera.hpp"
 #include "primitivas/monolito.hpp"
@@ -138,23 +140,44 @@ int main(int argc, char* argv[]) {
 				)
 			);
 		} else if(type == "malla"){
-			escena.primitivas.push_back(
-				std::make_unique<Malla>(
-					object["rutaObj"].get<std::string>(),
-					object["escala"].get<float>(),
-					PD(
-						object["posicion"]["x"].get<float>(),
-						object["posicion"]["y"].get<float>(),
-						object["posicion"]["z"].get<float>(),
-						1
-					),
-					object["suavizadoTorF"].get<bool>(),
-					leerEmision(object),
-					leerReflectancia(object),
-					leerCoeficientesMedio(object),
-					leerIndiceRefraccion(object)
-				)
+			PD rotacion(0.0f, 0.0f, 0.0f, 0.0f);
+			if (object.contains("rotacion")) {
+				const auto& r = object["rotacion"];
+				rotacion = PD(r.value("x", 0.0f), r.value("y", 0.0f), r.value("z", 0.0f), 0.0f);
+			}
+			auto malla = std::make_unique<Malla>(
+				object["rutaObj"].get<std::string>(),
+				[&object](){
+					const auto& escala = object["escala"];
+					if (escala.is_number()) {
+						const float uniforme = escala.get<float>();
+						return PD(uniforme, uniforme, uniforme, 0.0f);
+					}
+					return PD(
+						escala["x"].get<float>(),
+						escala["y"].get<float>(),
+						escala["z"].get<float>(),
+						0.0f
+					);
+				}(),
+				PD(
+					object["posicion"]["x"].get<float>(),
+					object["posicion"]["y"].get<float>(),
+					object["posicion"]["z"].get<float>(),
+					1
+				),
+				rotacion,
+				object["suavizadoTorF"].get<bool>(),
+				leerEmision(object),
+				leerReflectancia(object),
+				leerCoeficientesMedio(object),
+				leerIndiceRefraccion(object)
 			);
+			if (!malla->estaCargada()) {
+				std::cerr << "No se ha podido cargar una malla.\n";
+				return 1;
+			}
+			escena.primitivas.push_back(std::move(malla));
 		} else if(type == "esfera"){
 			escena.primitivas.push_back(
 				std::make_unique<Esfera>(
@@ -248,6 +271,8 @@ int main(int argc, char* argv[]) {
 	Camara camara(origenCamara, leftCamara, upCamara, forwardCamara, width, height, escena, raysPerPixel);
 	fs::create_directories("outputs");
 	fs::path ficheroEntrada(argv[1]);
-	fs::path rutaSalida = fs::path("outputs") / (ficheroEntrada.stem().string() + ".png");
+	const fs::path directorioSalida = "outputs";
+	const std::string nombreBase = ficheroEntrada.stem().string();
+	const fs::path rutaSalida = directorioSalida / nombreBase;
 	camara.imprimirImagen(rutaSalida.c_str());
 }

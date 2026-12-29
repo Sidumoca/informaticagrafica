@@ -16,13 +16,14 @@ public:
     // Permite comparar el recorrido lineal con el recorrido acelerado.
     static bool usarBVH; //para comparar tiempos
 
-    Malla(const std::string& rutaObj, float escala, PD posicion, bool suavizado, Emision emisionIn, Reflectancia reflectanciaIn, CoeficientesMedio coeficientesMedioIn, float indiceRefraccionIn);
+    Malla(const std::string& rutaModelo, PD escala, PD posicion, PD rotacion, bool suavizado, Emision emisionIn, Reflectancia reflectanciaIn, CoeficientesMedio coeficientesMedioIn, float indiceRefraccionIn);
     ~Malla() override = default;
 
     Malla(const Malla&) = delete;
     Malla& operator=(const Malla&) = delete;
 
     bool intersecta(const Ray& ray, PD& puntoInterseccionOut, PD& normalOut) const override;
+    bool estaCargada() const { return !triangulos.empty(); }
 
 private:
     struct TrianguloMalla {
@@ -46,7 +47,7 @@ private:
     std::vector<std::size_t> indicesBVH;
     bool suavizado;
 
-    void cargarObj(const std::string& rutaObj, float escala, PD posicion);
+    void cargarModelo(const std::string& rutaModelo, PD escala, PD posicion, PD rotacion);
     void construirEscena();
     int construirNodoBVH(std::size_t inicio, std::size_t fin);
     bool cajaInterseca(const NodoBVH& nodo, const Ray& ray, float distanciaMaxima) const;
