@@ -8,6 +8,8 @@
 #include <memory>
 #include <string>
 #include <utility>
+#include <cmath>
+#include <stdexcept>
 #include "primitivas/triangulo.hpp"
 #include "primitivas/esfera.hpp"
 #include "primitivas/monolito.hpp"
@@ -80,34 +82,49 @@ int main(int argc, char* argv[]) {
 	
 	Escena escena;
 	
-	
-	PD origenCamara(
-		data["camara"]["origen"]["x"].get<float>(),
-		data["camara"]["origen"]["y"].get<float>(),
-		data["camara"]["origen"]["z"].get<float>(),
+	const json& cameraConfig = data["camera"];
+	const json& renderConfig = data["render"];
+	const PD origenCamara(
+		cameraConfig["position"][0].get<float>(),
+		cameraConfig["position"][1].get<float>(),
+		cameraConfig["position"][2].get<float>(),
 		1
 	);
-	PD leftCamara(
-		data["camara"]["left"]["x"].get<float>(),
-		data["camara"]["left"]["y"].get<float>(),
-		data["camara"]["left"]["z"].get<float>(),
-		0
+	const PD objetivo(
+		cameraConfig["look_at"][0].get<float>(),
+		cameraConfig["look_at"][1].get<float>(),
+		cameraConfig["look_at"][2].get<float>(),
+		1
 	);
-	PD upCamara(
-		data["camara"]["up"]["x"].get<float>(),
-		data["camara"]["up"]["y"].get<float>(),
-		data["camara"]["up"]["z"].get<float>(),
-		0
-	);
-	PD forwardCamara(
-		data["camara"]["forward"]["x"].get<float>(),
-		data["camara"]["forward"]["y"].get<float>(),
-		data["camara"]["forward"]["z"].get<float>(),
-		0
-	);
-	int width = data["camara"]["width"].get<int>();
-	int height = data["camara"]["height"].get<int>();
-	int raysPerPixel = data["camara"]["raysPerPixel"].get<int>();
+	PD forwardCamara = objetivo - origenCamara;
+	if (forwardCamara.module() == 0.0f) {
+		throw std::runtime_error("La posicion y el objetivo de la camara no pueden coincidir");
+	}
+	forwardCamara = forwardCamara / forwardCamara.module();
+
+	const float fov = cameraConfig["fov"].get<float>();
+	if (!(fov > 0.0f && fov < 180.0f)) {
+		throw std::runtime_error("El fov de la camara debe estar entre 0 y 180 grados");
+	}
+	const int width = renderConfig["width"].get<int>();
+	const int height = renderConfig["height"].get<int>();
+	const int raysPerPixel = renderConfig["spp"].get<int>();
+	const float exposicion = renderConfig.value("exposure", 0.0f);
+	if (width <= 0 || height <= 0 || raysPerPixel <= 0) {
+		throw std::runtime_error("width, height y spp deben ser mayores que cero");
+	}
+
+	const PD referenciaArriba(0.0f, 1.0f, 0.0f, 0.0f);
+	PD derecha = forwardCamara.cross(referenciaArriba);
+	if (derecha.module() == 0.0f) {
+		throw std::runtime_error("La direccion de la camara no puede ser paralela al eje vertical");
+	}
+	derecha = derecha / derecha.module();
+	const PD arriba = derecha.cross(forwardCamara);
+	const float mitadAlto = std::tan(fov * static_cast<float>(M_PI) / 360.0f);
+	const float mitadAncho = mitadAlto * static_cast<float>(width) / static_cast<float>(height);
+	const PD leftCamara = derecha * -mitadAncho;
+	const PD upCamara = arriba * mitadAlto;
 	
 	for(const auto& object : data["primitivas"]){
 		std::string type = object["type"];
@@ -268,7 +285,7 @@ int main(int argc, char* argv[]) {
 
 	preprocesarMedios(escena);
 	
-	Camara camara(origenCamara, leftCamara, upCamara, forwardCamara, width, height, escena, raysPerPixel);
+	Camara camara(origenCamara, leftCamara, upCamara, forwardCamara, width, height, escena, raysPerPixel, exposicion);
 	fs::create_directories("outputs");
 	fs::path ficheroEntrada(argv[1]);
 	const fs::path directorioSalida = "outputs";

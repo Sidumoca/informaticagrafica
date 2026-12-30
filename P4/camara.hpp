@@ -8,7 +8,7 @@
 
 class Camara {
 	public:
-		Camara(PD origenIn, PD leftIn, PD upIn, PD forwardIn, int widthIn, int heightIn, const Escena& escenaIn,  int raysPerPixelIn);
+		Camara(PD origenIn, PD leftIn, PD upIn, PD forwardIn, int widthIn, int heightIn, const Escena& escenaIn, int raysPerPixelIn, float exposicionIn = 0.0f);
 		PD origen; 
 		PD left; 
 		PD up; 
@@ -24,6 +24,7 @@ class Camara {
 
 		const Escena& escena;
 		int raysPerPixel;
+		float exposicion;
 
 		Emision generateRay(int i, int j, float multiplierX, float multiplierY);
 		Emision generateKRays(int i, int j, int k);

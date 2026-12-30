@@ -238,8 +238,7 @@ void Image::ecualizacion(){
 void Image::ecualizacionYClamping(float V){
 	if(!this->verificarYCambiar()) return;
 
-	if(V <= 0) return; //dividir por cero como que mal
-	if(V != 1){
+	if(V > 0.0f && V != 1.0f){
 		//ECUALIZO
 		for(unsigned i=0;i<height;++i){
 			for(unsigned j=0;j<width;++j){

@@ -7,7 +7,7 @@
 
 using namespace std;
 
-Camara::Camara(PD origenIn, PD leftIn, PD upIn, PD forwardIn, int widthIn, int heightIn, const Escena& escenaIn, int raysPerPixelIn)
+Camara::Camara(PD origenIn, PD leftIn, PD upIn, PD forwardIn, int widthIn, int heightIn, const Escena& escenaIn, int raysPerPixelIn, float exposicionIn)
 	: escena(escenaIn)
 {
 	this->origen=origenIn;
@@ -17,6 +17,7 @@ Camara::Camara(PD origenIn, PD leftIn, PD upIn, PD forwardIn, int widthIn, int h
 	this->width=widthIn;
 	this->height=heightIn;
 	this->raysPerPixel=raysPerPixelIn;
+	this->exposicion=exposicionIn;
 
 	//precalculamos cositas
 	this->anchoDePixel=2*this->left.module()/width;
@@ -90,6 +91,7 @@ void Camara::imprimirImagen(const char *path){
 		}
 	}
 	cout << endl;
-	im.curvaGamma(2.2f);
+	if(exposicion > 0.0f) im.curvaGammaYClamping(exposicion, 2.2f);
+	else im.curvaGamma(2.2f);
 	im.write(path);
 }

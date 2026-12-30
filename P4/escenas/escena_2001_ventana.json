@@ -1,12 +1,13 @@
 {
-  "camara": {
-    "origen": {"x": 0, "y": 0, "z": 1.5},
-    "left": {"x": 1.1, "y": 0, "z": 0},
-    "up": {"x": 0, "y": 0.5, "z": 0},
-    "forward": {"x": 0, "y": 0, "z": -2.0},
+  "camera": {
+    "position": [0, 0, 1.5],
+    "look_at": [0, 0, -0.5],
+    "fov": 28.0725
+  },
+  "render": {
     "width": 880,
     "height": 400,
-    "raysPerPixel": 500
+    "spp": 500
   },
   "primitivas": [
     {
